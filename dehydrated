@@ -326,7 +326,7 @@ store_configvars() {
   __WELLKNOWN="${WELLKNOWN}"
   __HOOK_CHAIN="${HOOK_CHAIN}"
   __OPENSSL_CNF="${OPENSSL_CNF}"
-  __RENEW_DAYS="${RENEW_DAYS}"
+  __RENEW_RATIO="${RENEW_RATIO}"
   __IP_VERSION="${IP_VERSION}"
   __ACME_PROFILE="${ACME_PROFILE}"
   __ORDER_TIMEOUT=${ORDER_TIMEOUT}
@@ -348,7 +348,7 @@ reset_configvars() {
   WELLKNOWN="${__WELLKNOWN}"
   HOOK_CHAIN="${__HOOK_CHAIN}"
   OPENSSL_CNF="${__OPENSSL_CNF}"
-  RENEW_DAYS="${__RENEW_DAYS}"
+  RENEW_RATIO="${__RENEW_RATIO}"
   IP_VERSION="${__IP_VERSION}"
   ACME_PROFILE="${__ACME_PROFILE}"
   ORDER_TIMEOUT=${__ORDER_TIMEOUT}
@@ -423,7 +423,7 @@ load_config() {
   HOOK=
   PREFERRED_CHAIN=
   HOOK_CHAIN="no"
-  RENEW_DAYS="32"
+  RENEW_RATIO="0.3333"
   KEYSIZE="4096"
   WELLKNOWN=
   PRIVATE_KEY_RENEW="yes"
@@ -1950,7 +1950,7 @@ command_sign_domains() {
         # All settings that are allowed here should also be stored and
         # restored in store_configvars() and reset_configvars()
         case "${config_var}" in
-          KEY_ALGO|OCSP_MUST_STAPLE|OCSP_FETCH|OCSP_DAYS|PRIVATE_KEY_RENEW|PRIVATE_KEY_ROLLOVER|KEYSIZE|CHALLENGETYPE|HOOK|PREFERRED_CHAIN|WELLKNOWN|HOOK_CHAIN|OPENSSL_CNF|RENEW_DAYS|ACME_PROFILE|ORDER_TIMEOUT|VALIDATION_TIMEOUT|KEEP_GOING)
+          KEY_ALGO|OCSP_MUST_STAPLE|OCSP_FETCH|OCSP_DAYS|PRIVATE_KEY_RENEW|PRIVATE_KEY_ROLLOVER|KEYSIZE|CHALLENGETYPE|HOOK|PREFERRED_CHAIN|WELLKNOWN|HOOK_CHAIN|OPENSSL_CNF|RENEW_RATIO|ACME_PROFILE|ORDER_TIMEOUT|VALIDATION_TIMEOUT|KEEP_GOING)
             echo "   + ${config_var} = ${config_value}"
             declare -- "${config_var}=${config_value}"
             ;;
@@ -2004,11 +2004,14 @@ command_sign_domains() {
     # Check expire date of existing certificate
     if [[ -e "${cert}" ]]; then
       echo " + Checking expire date of existing cert..."
+      valid_since_seconds="$(date +%s -d "$("${OPENSSL}" x509 -startdate -noout -in "${cert}" | cut -d= -f2- )")"
       valid="$("${OPENSSL}" x509 -enddate -noout -in "${cert}" | cut -d= -f2- )"
+      valid_seconds="$(date +%s -d "$valid")"
+      renew_seconds="$(awk -e 'BEGIN { print int((valid_until - valid_since) * renew_ratio + 0.5) }' -v "valid_until=${valid_seconds}" -v "valid_since=${valid_since_seconds}" -v "renew_ratio=${RENEW_RATIO}")"
 
       printf " + Valid till %s " "${valid}"
-      if ("${OPENSSL}" x509 -checkend $((RENEW_DAYS * 86400)) -in "${cert}" 2>&1 | grep -q "will not expire"); then
-        printf "(Longer than %d days). " "${RENEW_DAYS}"
+      if ("${OPENSSL}" x509 -checkend "$renew_seconds" -in "${cert}" 2>&1 | grep -q "will not expire"); then
+      awk -e 'BEGIN { printf "(Valid for %.1f days which is longer than %.1f days). ", (valid_until_seconds - timestamp) / 86400, renew_seconds / 86400 }' -v "timestamp=$timestamp" -v "valid_until_seconds=${valid_seconds}" -v "renew_seconds=${renew_seconds}"
         if [[ "${force_renew}" = "yes" ]]; then
           echo "Ignoring because renew was forced!"
         else
@@ -2018,7 +2021,7 @@ command_sign_domains() {
           skip="yes"
         fi
       else
-        echo "(Less than ${RENEW_DAYS} days). Renewing!"
+        echo "(Less than $((renew_seconds / 86400)) days). Renewing!"
       fi
     fi
 
@@ -2282,7 +2285,7 @@ command_help() {
 command_env() {
   echo "# dehydrated configuration"
   load_config
-  typeset -p CA CERTDIR ALPNCERTDIR CHALLENGETYPE DOMAINS_D DOMAINS_TXT HOOK HOOK_CHAIN RENEW_DAYS ACCOUNT_KEY ACCOUNT_KEY_JSON ACCOUNT_ID_JSON KEYSIZE WELLKNOWN PRIVATE_KEY_RENEW OPENSSL_CNF CONTACT_EMAIL LOCKFILE
+  typeset -p CA CERTDIR ALPNCERTDIR CHALLENGETYPE DOMAINS_D DOMAINS_TXT HOOK HOOK_CHAIN RENEW_RATIO ACCOUNT_KEY ACCOUNT_KEY_JSON ACCOUNT_ID_JSON KEYSIZE WELLKNOWN PRIVATE_KEY_RENEW OPENSSL_CNF CONTACT_EMAIL LOCKFILE
 }
 
 # Main method (parses script arguments and calls command_* methods)
@@ -2427,7 +2430,7 @@ main() {
         ;;
 
       # PARAM_Usage: --force (-x)
-      # PARAM_Description: Force certificate renewal even if it is not due to expire within RENEW_DAYS
+      # PARAM_Description: Force certificate renewal even if it is not due to expire within RENEW_RATIO
       --force|-x)
         PARAM_FORCE="yes"
         ;;
